@@ -1,9 +1,12 @@
 id = "compass"
 name = "compass"
-description = "在会话头部提供会话速览与待办入口，并在 AI 回复的右键菜单中提取待办。"
+description = "在会话头部提供横向会话罗盘速览，并在 Compass 面板中管理收藏对话与项目待办，支持从 AI 回复提取待办。"
 version = "26.1227.1"
 contract = "1.22"
 entry = "init.ts"
+authors = ["GerZhang"]
+homepage = "https://github.com/GerZhang/rune-compass"
+license = "SEE LICENSE IN LICENSE"
 capabilities = ["server-write"]
 
 [[stores]]
