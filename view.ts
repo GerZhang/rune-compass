@@ -853,10 +853,10 @@ export function createView(deps) {
     const sessionId = props && props.sessionId
     if (!sessionId || props.active === false) return null
     const compact = props.compact === true
-    return view.Memo("compass-header", `${uiRevision}:${sessionId}:${compact}:${changed.Version()}:${versionOfData()}:${todos.version()}:${favorites ? favorites.version() : 0}`, () => {
-      const snap = snapshotFor(sessionId)
-      const todoCount = snap.todoList.filter((todo) => !todo.completed).length
-      const turnsText = `${snap.total} 轮对话`
+    const summary = outline.headerSummary(sessionId)
+    const todoCount = todosForSession(summary).length
+    return view.Memo("compass-header", `${uiRevision}:${sessionId}:${compact}:${summary.total}:${todoCount}`, () => {
+      const turnsText = `${summary.total} 轮对话`
       const todosText = `${todoCount} 个待办`
       const summaryText = `${turnsText} · ${todosText}`
       const label = `${turnsText}，${todosText}`

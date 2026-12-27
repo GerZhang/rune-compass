@@ -70,8 +70,28 @@ function attachmentNames(msg) {
   return names
 }
 
-export function createOutline({ timeline, server, changed }) {
+export function createOutline({ timeline, server, onChange, countChanged }) {
   const histories = new Map()
+  let active = null
+
+  // 历史分页和实时消息可能重叠。只在事件中读取 Timeline，避免让 Header 订阅回答正文。
+  function updateCount(state) {
+    let count = state.questions.size
+    for (const id of state.liveIds) if (!state.questions.has(id)) count++
+    if (state.count === count) return
+    state.count = count
+    if (state === active) countChanged.Fire()
+  }
+
+  function timelineChanged() {
+    if (!active) return
+    active.liveIds.clear()
+    for (const turn of timeline.Turns(active.id)) {
+      if (turn.role === "user" && turn.messageId) active.liveIds.add(turn.messageId)
+    }
+    updateCount(active)
+    onChange()
+  }
 
   function startLoad(session, state) {
     const load = async (type, apply) => {
@@ -89,7 +109,8 @@ export function createOutline({ timeline, server, changed }) {
             apply(msg)
           }
           if (seen.size === before) return
-          changed.Fire()
+          if (type === "user") updateCount(state)
+          onChange()
           const next = res.json.cursor?.next
           if (!next) return
           query = "cursor=" + encodeURIComponent(next)
@@ -103,7 +124,7 @@ export function createOutline({ timeline, server, changed }) {
         load("user", (msg) => {
           if (msg.type !== "user") return
           const text = String(msg.text || "")
-          state.questions.push({
+          state.questions.set(msg.id, {
             id: msg.id,
             messageId: msg.id,
             text: text.slice(0, 512),
@@ -130,27 +151,28 @@ export function createOutline({ timeline, server, changed }) {
       ])
       if (histories.get(session.id) === state) {
         state.loading = false
-        changed.Fire()
+        onChange()
       }
     })
   }
 
   function loadQuestions(session) {
-    const state = { id: session?.id, serverId: session?.serverId, questions: [], replies: [], loading: true }
     if (!session?.id) {
-      state.loading = false
-      changed.Fire()
+      active = null
+      onChange()
       return
     }
+    const state = { id: session.id, serverId: session.serverId, questions: new Map(), liveIds: new Set(), count: null, replies: [], loading: true }
     histories.set(session.id, state)
-    changed.Fire()
+    active = state
+    timelineChanged()
     startLoad(session, state)
   }
 
   function cachedQuestion(ref) {
     const history = histories.get(ref.sessionId)
     if (history?.serverId !== ref.serverId) return null
-    return history.questions.find(question => question.messageId === ref.messageId)
+    return history.questions.get(ref.messageId)
   }
 
   function questionsFor(sessionId) {
@@ -173,7 +195,7 @@ export function createOutline({ timeline, server, changed }) {
     }
     const byId = new Map()
     if (history?.id === sessionId) {
-      for (const question of history.questions) byId.set(question.messageId, question)
+      for (const question of history.questions.values()) byId.set(question.messageId, question)
     }
     for (const turn of turns) {
       if (turn.role !== "user" || !turn.messageId || byId.has(turn.messageId)) continue
@@ -238,5 +260,11 @@ export function createOutline({ timeline, server, changed }) {
     return !!histories.get(sessionId)?.loading
   }
 
-  return { loadQuestions, cachedQuestion, questionsFor, loadingFor }
+  function headerSummary(sessionId) {
+    countChanged.Version()
+    const state = histories.get(sessionId)
+    return { id: sessionId, serverId: state?.serverId, total: state?.count || 0 }
+  }
+
+  return { loadQuestions, timelineChanged, headerSummary, cachedQuestion, questionsFor, loadingFor }
 }

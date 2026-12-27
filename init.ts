@@ -16,7 +16,7 @@ const panelId = "todos"
 export default plugin.defineWindow((ctx) => {
   const timeline = ctx.GetService("Timeline")
   const changed = ctx.CreateSignal()
-  const dataChanged = ctx.CreateSignal()
+  let dataVersion = 0
   const sessions = ctx.GetService("Sessions")
   const server = ctx.GetService("Server")
   const popover = ctx.GetService("Popover")
@@ -25,7 +25,7 @@ export default plugin.defineWindow((ctx) => {
   const layout = ctx.GetService("Layout")
   const tabs = ctx.GetService("Tabs")
   const dialog = ctx.GetService("Dialog")
-  const outline = createOutline({ timeline, server, changed: dataChanged })
+  const outline = createOutline({ timeline, server, onChange: notifyData, countChanged: ctx.CreateSignal() })
   const todos = createTodos(store)
   // Rune 热重载按创建顺序复用编辑器。保留最初的提示词位置，新增编辑器只在末尾追加。
   const promptEditor = ctx.CreateEditor("")
@@ -50,9 +50,10 @@ export default plugin.defineWindow((ctx) => {
   })
   const dashboard = createDashboard({ search, store, todos, favorites, messages, changed, todoDetail, favoriteDetail, server, images })
   const extracting = new Set()
-  const notifyData = () => {
-    dataChanged.Fire()
-    changed.Fire()
+  function notifyData() {
+    // 关闭期间只标记快照过期，下次打开时重建。
+    dataVersion++
+    if (popover.IsOpen(popoverId)) changed.Fire()
   }
 
   function extractFromMessage(context) {
@@ -151,7 +152,7 @@ export default plugin.defineWindow((ctx) => {
     outline.loadQuestions(session)
   })
   outline.loadQuestions(sessions.Routed())
-  timeline.Changed.Connect(notifyData)
+  timeline.Changed.Connect(outline.timelineChanged)
   timeline.ActiveMessageChanged.Connect(notifyData)
 
   const view = createView({
@@ -163,7 +164,7 @@ export default plugin.defineWindow((ctx) => {
     timeline,
     changed,
     favorites,
-    dataVersion: () => dataChanged.Version(),
+    dataVersion: () => dataVersion,
     openPanel: () => layout.OpenPanel(panelId),
   })
 
