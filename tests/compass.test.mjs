@@ -114,13 +114,16 @@ function setupView(total) {
   function surface() {
     return nodes(render()).find(node => node.type === "surface" && node.props.key === "track-input")
   }
+  function overviewSurface() {
+    return nodes(render()).find(node => node.type === "surface" && node.props.key === "overview-input")
+  }
   function label() {
     return surface().props.label
   }
   function tick(id) {
     return nodes(render()).find(node => node.type === "box" && node.props.key === id)
   }
-  return { advance, render, label, surface, tick, timers }
+  return { advance, render, label, surface, overviewSurface, tick, timers }
 }
 
 test("单次滚轮只推进一轮，并以弹簧动画落入刻度", () => {
@@ -170,4 +173,21 @@ test("合并的多格滚轮输入按单步依次推进", () => {
   assert.match(ctx.label(), /第 6 轮，共 8 轮/)
   ctx.advance(1200)
   assert.match(ctx.label(), /第 6 轮，共 8 轮/)
+})
+
+test("全局轨道拖到刻度之间松手后吸附到最近刻度", () => {
+  const ctx = setupView(28)
+  const overview = ctx.overviewSurface()
+  assert.ok(overview)
+  const width = compass.compassVisualSpan(compass.compassWidth)
+  const startX = width * (12.8 / 27)
+  const endX = width * (13.5 / 27)
+  overview.props.onPointerDown({ x: startX, button: "left" })
+  overview.props.onPointerMove({ x: endX, buttons: 1 })
+  assert.ok(ctx.tick("u15").props.pin.left > compass.compassWidth / 2)
+  // 松开时宿主可能先发 buttons=0 的 move，再发 pointer-up。
+  overview.props.onPointerMove({ x: endX, buttons: 0 })
+  ctx.advance(1200)
+  assert.ok(Math.abs(ctx.tick("u15").props.pin.left - (compass.compassWidth / 2 - 1.5)) < 0.01)
+  assert.equal(ctx.timers.size, 0)
 })

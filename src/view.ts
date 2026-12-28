@@ -631,7 +631,7 @@ export function createView(deps) {
       return
     }
     state.dragOverviewPressedFavorite = -1
-    if (!commit || snap.total <= 0) {
+    if (snap.total <= 0 || (!commit && !state.dragOverviewMoved)) {
       changed.Fire()
       return
     }
