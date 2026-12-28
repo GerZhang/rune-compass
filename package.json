@@ -1,6 +1,6 @@
 {
   "name": "rune-compass",
-  "version": "26.1228.1",
+  "version": "26.1228.2",
   "private": true,
   "description": "OpenCode Rune 会话罗盘插件：横向罗盘速览、收藏对话与项目待办面板，以及从 AI 回复提取待办。",
   "license": "SEE LICENSE IN LICENSE",
