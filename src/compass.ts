@@ -8,6 +8,11 @@ export const compassMaxVisibleRange = 10.5
 export const compassMajorEvery = 5
 export const compassPageStep = 5
 export const compassWheelStep = 28
+// 离散鼠标滚轮一格的常见上报量；Windows 一格常为 56/100/120，不能再按 28 像素累计。
+export const compassWheelNotch = 120
+export const compassWheelMaxBurst = 4
+export const compassWheelInterval = 0.06
+export const compassWheelQueueLimit = 8
 
 const labelTop = 2
 const labelWidth = 16
@@ -72,6 +77,29 @@ export function compassTickOpacity(distance, isSelected) {
   if (isSelected) return 1
   // 短会话也使用最大淡出范围，避免本来就很少的有效刻度被过度渐隐。
   return Math.max(0.08, 0.82 - (distance / compassMaxVisibleRange) * 0.66)
+}
+
+// 把滚轮事件拆成方向为 ±1 的单步序列，剩余精确滚动量留给下一次事件。
+// 非像素精度的鼠标滚轮按物理刻度换算并逐格入队，避免 Windows 一次滚动跳过两个或多个轮次。
+export function compassWheelInput(event, accum = 0) {
+  const dx = Number(event && event.dx) || 0
+  const dy = Number(event && event.dy) || 0
+  const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy
+  if (!delta) return { directions: [], accum }
+  const direction = delta > 0 ? -1 : 1
+  if (!(event && event.precise === true)) {
+    const notches = Math.max(1, Math.round(Math.abs(delta) / compassWheelNotch))
+    const count = Math.min(compassWheelMaxBurst, notches)
+    return { directions: Array.from({ length: count }, () => direction), accum: 0 }
+  }
+  const next = accum + delta
+  const steps = Math.trunc(next / compassWheelStep)
+  if (!steps) return { directions: [], accum: next }
+  const count = Math.min(compassWheelMaxBurst, Math.abs(steps))
+  return {
+    directions: Array.from({ length: count }, () => direction),
+    accum: next - steps * compassWheelStep,
+  }
 }
 
 export function renderCompass(ctx) {

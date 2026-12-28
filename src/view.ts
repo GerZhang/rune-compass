@@ -18,7 +18,9 @@ import {
   compassVisibleTickCapacity,
   compassVisualSpan,
   compassPageStep,
-  compassWheelStep,
+  compassWheelInput,
+  compassWheelInterval,
+  compassWheelQueueLimit,
   compassPixelsPerTurn,
   compassIndexAtX,
   renderCompass,
@@ -34,9 +36,10 @@ import { renderPopoverHeader } from "./header"
 
 const popoverId = "outline"
 // Bump when the rendered layout changes so a hot-reloaded plugin cannot reuse a stale memo.
-const uiRevision = "2026-12-27-42"
-const trackSpringStiffness = 420
-const trackSpringDamping = 36
+const uiRevision = "2026-12-28-44"
+// 略欠阻尼的弹簧让每次落入刻度时有一次短促回弹，形成机械拨盘的顿挫感。
+const trackSpringStiffness = 640
+const trackSpringDamping = 27
 const trackFrameSeconds = 1 / 60
 
 function clamp(value, min, max) {
@@ -75,8 +78,11 @@ export function createView(deps) {
         dragMoved: false,
         dragStartX: 0,
         dragStartVisual: 0,
+        dragRawVisual: 0,
         dragPressedIndex: 0,
         wheelAccum: 0,
+        wheelQueue: [],
+        wheelTimer: null,
         wheelEndTimer: null,
         wheelToken: 0,
         keyboardActive: false,
@@ -106,10 +112,14 @@ export function createView(deps) {
     state.animating = false
   }
 
-  function cancelWheelEnd(state) {
+  function cancelWheel(state) {
     state.wheelToken += 1
+    cancelTimer(state.wheelTimer)
+    state.wheelTimer = null
     cancelTimer(state.wheelEndTimer)
     state.wheelEndTimer = null
+    state.wheelQueue.length = 0
+    state.wheelAccum = 0
   }
 
   function resetOverviewState(state) {
@@ -121,7 +131,7 @@ export function createView(deps) {
 
   function resetDialState(state) {
     cancelDialAnimation(state)
-    cancelWheelEnd(state)
+    cancelWheel(state)
     state.visualPosition = null
     state.visualVelocity = 0
     state.animTarget = 0
@@ -129,8 +139,8 @@ export function createView(deps) {
     state.dragMoved = false
     state.dragStartX = 0
     state.dragStartVisual = 0
+    state.dragRawVisual = 0
     state.dragPressedIndex = 0
-    state.wheelAccum = 0
     resetOverviewState(state)
   }
 
@@ -167,8 +177,6 @@ export function createView(deps) {
       next = total - 1 + 0.18
       vel = -Math.abs(vel) * 0.2
     }
-    state.visualPosition = next
-    state.visualVelocity = vel
     if (Math.abs(next - state.animTarget) < 0.002 && Math.abs(vel) < 0.02) {
       state.visualPosition = state.animTarget
       state.visualVelocity = 0
@@ -176,6 +184,8 @@ export function createView(deps) {
       changed.Fire()
       return
     }
+    state.visualPosition = next
+    state.visualVelocity = vel
     changed.Fire()
     if (state.animToken === token) queueDialFrame(state, token, () => runDialFrame(state, token))
   }
@@ -204,7 +214,7 @@ export function createView(deps) {
     const end = () => {
       if (state.wheelToken !== token) return
       state.wheelEndTimer = null
-      if (state.dragTrack) return
+      if (state.dragTrack || state.wheelQueue.length > 0) return
       if (total <= 0) return
       state.animTarget = Math.max(0, Math.min(total - 1, Math.round(state.animTarget)))
       startDialAnimation(state)
@@ -212,6 +222,35 @@ export function createView(deps) {
     state.wheelEndTimer = typeof task !== "undefined" && typeof task.delay === "function"
       ? task.delay(0.16, end)
       : setTimeout(end, 160)
+  }
+
+  // 滚轮步进逐个消化：连续或合并的滚轮输入按固定间隔排成单步，而不是一次跳过多个轮次。
+  function pumpWheel(sessionId, state) {
+    if (state.wheelTimer) return
+    if (state.dragTrack) {
+      state.wheelQueue.length = 0
+      return
+    }
+    const direction = state.wheelQueue.shift()
+    if (direction == null) return
+    cancelTimer(state.wheelEndTimer)
+    state.wheelEndTimer = null
+    const total = snapshotFor(sessionId).total
+    if (total > 0) moveDialBy(sessionId, state, direction)
+    if (state.wheelQueue.length > 0) {
+      state.wheelToken += 1
+      const token = state.wheelToken
+      const next = () => {
+        if (state.wheelToken !== token) return
+        state.wheelTimer = null
+        pumpWheel(sessionId, state)
+      }
+      state.wheelTimer = typeof task !== "undefined" && typeof task.delay === "function"
+        ? task.delay(compassWheelInterval, next)
+        : setTimeout(next, compassWheelInterval * 1000)
+      return
+    }
+    scheduleWheelEnd(state, total)
   }
 
   function scheduleClear(sessionId, field, value) {
@@ -430,7 +469,12 @@ export function createView(deps) {
     const snap = snapshotFor(sessionId)
     if (snap.total <= 0) return
     const selectedIndex = selectedIndexFor(state, snap)
-    const target = clamp(Math.round(Number.isFinite(state.visualPosition) ? state.visualPosition : selectedIndex), 0, snap.total - 1)
+    const raw = Number.isFinite(state.dragRawVisual)
+      ? state.dragRawVisual
+      : Number.isFinite(state.visualPosition)
+        ? state.visualPosition
+        : selectedIndex
+    const target = clamp(Math.round(raw), 0, snap.total - 1)
     const item = snap.items[target]
     if (item) state.currentTurnId = item.messageId
     state.animTarget = target
@@ -441,17 +485,12 @@ export function createView(deps) {
 
   function dialScroll(sessionId, state, event) {
     if (state.dragTrack) return
-    const dx = Number(event && event.dx) || 0
-    const dy = Number(event && event.dy) || 0
-    const delta = Math.abs(dx) >= Math.abs(dy) ? dx : dy
-    if (!delta) return
-    state.wheelAccum += delta
-    const steps = Math.trunc(state.wheelAccum / compassWheelStep)
-    if (!steps) return
-    state.wheelAccum -= steps * compassWheelStep
-    const direction = steps > 0 ? -1 : 1
-    moveDialBy(sessionId, state, direction * Math.min(4, Math.abs(steps)))
-    scheduleWheelEnd(state, snapshotFor(sessionId).total)
+    const input = compassWheelInput(event, state.wheelAccum)
+    state.wheelAccum = input.accum
+    if (!input.directions.length) return
+    const room = compassWheelQueueLimit - state.wheelQueue.length
+    if (room > 0) state.wheelQueue.push(...input.directions.slice(0, room))
+    pumpWheel(sessionId, state)
   }
 
   function dialKeyDown(sessionId, state, event) {
@@ -482,7 +521,7 @@ export function createView(deps) {
     if (event && typeof event.button === "string" && event.button !== "left") return
     const snap = snapshotFor(sessionId)
     if (snap.total <= 0) return
-    cancelWheelEnd(state)
+    cancelWheel(state)
     cancelDialAnimation(state)
     const selectedIndex = selectedIndexFor(state, snap)
     const visual = Number.isFinite(state.visualPosition) ? state.visualPosition : selectedIndex
@@ -492,10 +531,11 @@ export function createView(deps) {
     state.dragMoved = false
     state.dragStartX = x
     state.dragStartVisual = visual
+    state.dragRawVisual = visual
     state.dragPressedIndex = compassIndexAtX(clamp(x, 0, compassWidth), visual, snap.total, compassWidth)
     state.animTarget = clamp(Math.round(visual), 0, snap.total - 1)
     state.visualVelocity = 0
-    state.wheelAccum = 0
+    if (Math.abs(visual - state.animTarget) > 0.001) startDialAnimation(state)
     changed.Fire()
   }
 
@@ -511,15 +551,17 @@ export function createView(deps) {
     const deltaX = x - state.dragStartX
     if (Math.abs(deltaX) >= 3) state.dragMoved = true
     if (!state.dragMoved) return
-    let next = state.dragStartVisual - deltaX / compassPixelsPerTurn()
-    if (next < 0) next = -Math.min(0.16, -next * 0.35)
-    else if (next > snap.total - 1) next = (snap.total - 1) + Math.min(0.16, (next - (snap.total - 1)) * 0.35)
-    state.visualPosition = next
-    state.animTarget = clamp(next, 0, snap.total - 1)
-    state.visualVelocity = 0
-    const rounded = clamp(Math.round(next), 0, snap.total - 1)
-    const item = snap.items[rounded]
-    if (item && item.messageId !== state.currentTurnId) state.currentTurnId = item.messageId
+    const raw = state.dragStartVisual - deltaX / compassPixelsPerTurn()
+    state.dragRawVisual = raw
+    // 留出少量回差，指针在刻度中点附近抖动时不会来回跳档。
+    let target = state.animTarget
+    if (raw > target + 0.55) target = Math.min(snap.total - 1, Math.floor(raw + 0.5))
+    else if (raw < target - 0.55) target = Math.max(0, Math.ceil(raw - 0.5))
+    if (target === state.animTarget) return
+    state.animTarget = target
+    const item = snap.items[target]
+    if (item) state.currentTurnId = item.messageId
+    startDialAnimation(state)
     changed.Fire()
   }
 
@@ -535,7 +577,7 @@ export function createView(deps) {
     const item = snap.items[rounded]
     if (instant) {
       cancelDialAnimation(state)
-      cancelWheelEnd(state)
+      cancelWheel(state)
       state.visualPosition = rounded
       state.animTarget = rounded
       state.visualVelocity = 0
@@ -553,7 +595,7 @@ export function createView(deps) {
     if (event && typeof event.button === "string" && event.button !== "left") return
     const snap = snapshotFor(sessionId)
     if (snap.total <= 0) return
-    cancelWheelEnd(state)
+    cancelWheel(state)
     cancelDialAnimation(state)
     const overviewLength = state.overviewLength > 0 ? state.overviewLength : compassVisualSpan(compassWidth)
     const x = clamp(pointerRawX(event, overviewLength, overviewLength / 2), 0, overviewLength)
@@ -578,7 +620,7 @@ export function createView(deps) {
       state.dragOverviewPressedFavorite = -1
       if (item) {
         cancelDialAnimation(state)
-        cancelWheelEnd(state)
+        cancelWheel(state)
         state.currentTurnId = item.messageId
         state.animTarget = index
         state.visualPosition = index
