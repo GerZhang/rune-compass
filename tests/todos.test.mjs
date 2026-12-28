@@ -1,7 +1,7 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { applyExtracted, createTodos, extractTodos } from "../todos.ts"
-import { createTodoSessions } from "../todoSessions.ts"
+import { applyExtracted, createTodos, extractTodos } from "../src/todos.ts"
+import { createTodoSessions } from "../src/todoSessions.ts"
 
 const source = {
   serverId: "work", projectId: "project", directory: "/项目/A B", sessionId: "ses_source",

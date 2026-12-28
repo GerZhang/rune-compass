@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
 import test from "node:test"
-import { createOutline } from "../turns.ts"
+import { createOutline } from "../src/turns.ts"
 
 // 用普通节点表示 Rune 的原生控件，运行实际的 Header 渲染逻辑。
 registerHooks({ resolve(path, context, next) {
@@ -11,7 +11,7 @@ registerHooks({ resolve(path, context, next) {
   }
   return next(path.startsWith("./") && !path.endsWith(".ts") ? `${path}.ts` : path, context)
 } })
-const { createView } = await import("../view.ts")
+const { createView } = await import("../src/view.ts")
 
 test("流式回答不改变 Header，历史与实时轮次去重，紧凑模式和待办仍可更新", async () => {
   const jobs = []

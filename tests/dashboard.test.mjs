@@ -1,15 +1,15 @@
 import assert from "node:assert/strict"
 import { registerHooks } from "node:module"
 import test from "node:test"
-import { createFavorites } from "../favorites.ts"
-import { createFavoriteMessages, favoriteText } from "../favoriteMessages.ts"
-import { extractTodos } from "../todos.ts"
+import { createFavorites } from "../src/favorites.ts"
+import { createFavoriteMessages, favoriteText } from "../src/favoriteMessages.ts"
+import { extractTodos } from "../src/todos.ts"
 
 // Rune 解析无扩展名的本地导入。Node 运行测试时指向同一份插件源码。
 registerHooks({ resolve(path, context, next) {
   return next(path.startsWith("./") && !path.endsWith(".ts") ? `${path}.ts` : path, context)
 } })
-const { navigationGroups, adjacentKey } = await import("../navigation.ts")
+const { navigationGroups, adjacentKey } = await import("../src/navigation.ts")
 const session = { id: "ses_1", serverId: "work", projectId: "p", directory: "/workspace/project", title: "来源会话" }
 const ref = id => ({ serverId: session.serverId, sessionId: session.id, messageId: id, key: `work|ses_1|${id}` })
 const user = (id, text) => ({ id, type: "user", text })

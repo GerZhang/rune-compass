@@ -50,8 +50,18 @@ for (const icon of icons) {
   if (statSync(join(iconsDir, icon)).size === 0) fail.push(`icons/${icon} is empty`)
 }
 
+function sourceFiles(dir) {
+  const out = []
+  for (const name of readdirSync(dir)) {
+    const path = join(dir, name)
+    if (statSync(path).isDirectory()) out.push(...sourceFiles(path))
+    else if (name.endsWith(".ts")) out.push(path)
+  }
+  return out
+}
+
 let importCount = 0
-for (const file of readdirSync(root).filter(name => name.endsWith(".ts")).map(name => join(root, name))) {
+for (const file of sourceFiles(join(root, "src"))) {
   const text = readFileSync(file, "utf8")
   for (const match of text.matchAll(/(?:from|import)\s+["'](\.\.?\/[^"']+)["']/g)) {
     importCount += 1

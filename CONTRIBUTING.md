@@ -18,7 +18,7 @@ npm run check
 npm test
 ```
 
-插件的 TypeScript 源码 由 Rune 直接加载，不需要构建。改动 `plugin.toml` 时请同步检查 `package.json` 的版本、许可证与入口路径。
+`src/` 中的 TypeScript 由 Rune 直接加载，不需要构建。改动 `plugin.toml` 时请同步检查 `package.json` 的版本、许可证与入口路径。
 
 ## 版本管理
 
